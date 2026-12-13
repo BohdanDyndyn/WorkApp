@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Мої зміни</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#1d3557">
+<style>
+:root{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#172033;--mute:#68738a;--day:#ffd166;--night:#5e60ce;--off:#dde2ea;--sub:#e63946;--accent:#1d3557}
+@media(prefers-color-scheme:dark){:root{--bg:#10141d;--card:#1a2030;--ink:#eef1f8;--mute:#99a3b8;--off:#2b3347;--accent:#457b9d}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:480px;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif;padding:calc(12px + env(safe-area-inset-top)) 10px calc(24px + env(safe-area-inset-bottom))}
+button,input,select{font:inherit;color:inherit;border:0;border-radius:10px;padding:10px;background:var(--card)}
+input,select{width:100%;border:1px solid var(--off)}
+header{display:flex;justify-content:space-between;align-items:center}
+h1{font-size:20px;margin:0;text-transform:capitalize}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:10px 0}
+.wd{text-align:center;color:var(--mute);font-size:12px}
+.d{min-height:56px;padding:4px 0;border-radius:8px;display:flex;flex-direction:column;justify-content:space-between;align-items:center}
+.d small{font-size:11px;font-weight:700}
+.day{background:var(--day);color:#33270a}.night{background:var(--night);color:#fff}.off{background:var(--off)}.sub{background:var(--sub);color:#fff}
+.today{outline:3px solid var(--ink);outline-offset:-3px}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--mute)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px}
+section{background:var(--card);border-radius:14px;padding:14px;margin-top:12px}
+h2{font-size:16px;margin:0 0 8px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:4px 0}
+label{display:block;margin:8px 0;color:var(--mute);font-size:13px}
+label input,label select{margin-top:4px;color:var(--ink);font-size:16px}
+.total{font-size:22px;font-weight:800;border-top:1px solid var(--off);margin-top:6px;padding-top:8px}
+.btn{background:var(--accent);color:#fff;width:100%;margin-top:8px}
+dialog{border:0;border-radius:16px;background:var(--card);color:var(--ink);width:min(92vw,380px)}
+dialog::backdrop{background:#0008}
+</style>
+</head>
+<body>
+<header><button id="prev" aria-label="Попередній місяць">‹</button><h1 id="title"></h1><button id="next" aria-label="Наступний місяць">›</button></header>
+<div class="grid" id="cal"></div>
+<div class="legend"><span><i class="day"></i>День</span><span><i class="night"></i>Ніч</span><span><i class="off"></i>Вихідний</span><span><i class="sub"></i>Заміна</span></div>
+
+<section>
+<h2>Підсумок за місяць</h2>
+<div id="counts"></div>
+<label>Ставка за місяць, грн<input id="rate" type="number" inputmode="decimal" min="0"></label>
+<label>Штрафи, грн<input id="fines" type="number" inputmode="decimal" min="0"></label>
+<label>Пожертвування, грн<input id="donations" type="number" inputmode="decimal" min="0"></label>
+<div id="sum"></div>
+</section>
+
+<section><h2>Загальні підсумки</h2><div id="all"></div></section>
+
+<section>
+<h2>Налаштування</h2>
+<label>Перший день денної зміни (початок циклу)<input id="start" type="date"></label>
+<button class="btn" id="export">Зберегти резервну копію</button>
+<button class="btn" id="importBtn">Відновити з копії</button>
+<input id="file" type="file" accept=".json,application/json" hidden>
+</section>
+
+<dialog id="dlg">
+<form method="dialog">
+<h2 id="dTitle"></h2>
+<label>Тип дня<select id="type">
+<option value="">За графіком</option><option value="day">Денна зміна</option><option value="night">Нічна зміна</option><option value="off">Вихідний</option><option value="subday">Заміна (день)</option><option value="subnight">Заміна (ніч)</option>
+</select></label>
+<label>Заробіток за день, грн<input id="earn" type="number" inputmode="decimal" min="0" step="any"></label>
+<label>Нотатка (кого замінював тощо)<input id="note" maxlength="200"></label>
+<button class="btn" value="save">Зберегти</button>
+<button class="btn" value="clear">Очистити день</button>
+<button class="btn" value="cancel">Скасувати</button>
+</form>
+</dialog>
+
+<script>
+const KEY='zminy-v1', $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+const iso=(y,m,d)=>`${y}-${pad(m+1)}-${pad(d)}`;
+const money=n=>n.toLocaleString('uk-UA',{maximumFractionDigits:2})+' грн';
+const monthName=(y,m)=>new Date(y,m,1).toLocaleDateString('uk-UA',{month:'long',year:'numeric'});
+
+let data={startDate:'2026-12-14',records:{},months:{}};
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s)data={...data,...s}}catch(e){alert('Не вдалося прочитати збережені дані')}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){alert('Не вдалося зберегти дані')}};
+
+const now=new Date(), today=iso(now.getFullYear(),now.getMonth(),now.getDate());
+let Y=now.getFullYear(), M=now.getMonth(), selected;
+
+function auto(date){
+  const diff=Math.round((Date.parse(date)-Date.parse(data.startDate))/864e5);
+  const i=((diff%9)+9)%9;
+  return i<3?'day':i<6?'night':'off';
+}
+const typeOf=date=>data.records[date]?.type||auto(date);
+
+// ставка: своя для місяця, інакше з найближчого попереднього
+function rateOf(key){
+  const k=Object.keys(data.months).filter(k=>k<=key&&data.months[k].rate!=null).sort().pop();
+  return k?data.months[k].rate:0;
+}
+function totals(key){
+  const earn=Object.entries(data.records).filter(([d])=>d.startsWith(key)).reduce((s,[,r])=>s+(r.earn||0),0);
+  const m=data.months[key]||{}, rate=rateOf(key), fines=m.fines||0, don=m.donations||0;
+  return {earn,rate,fines,don,total:earn+rate-fines-don};
+}
+const row=(a,b)=>`<div class="row"><span>${a}</span><b>${b}</b></div>`;
+const curKey=()=>`${Y}-${pad(M+1)}`;
+
+function render(){
+  $('title').textContent=monthName(Y,M);
+  let html=['Пн','Вт','Ср','Чт','Пт','Сб','Нд'].map(d=>`<div class="wd">${d}</div>`).join('');
+  html+='<span></span>'.repeat((new Date(Y,M,1).getDay()+6)%7);
+  const c={day:0,night:0,sub:0};
+  const days=new Date(Y,M+1,0).getDate();
+  for(let d=1;d<=days;d++){
+    const date=iso(Y,M,d), t=typeOf(date), r=data.records[date], cls=t.startsWith('sub')?'sub':t;
+    if(date<=today&&cls!=='off')c[cls]++;
+    const icon={day:'☀️',night:'🌙',off:'',subday:'☀️',subnight:'🌙'}[t];
+    html+=`<button class="d ${cls}${date===today?' today':''}" data-date="${date}"><span>${d} ${icon}</span><small>${r?.earn?Math.round(r.earn):''}</small></button>`;
+  }
+  $('cal').innerHTML=html;
+  $('counts').innerHTML=row('Денних змін (до сьогодні)',c.day)+row('Нічних змін',c.night)+row('Замін',c.sub);
+  renderSums();
+  const m=data.months[curKey()]||{};
+  $('rate').value=rateOf(curKey())||'';
+  $('fines').value=m.fines||'';
+  $('donations').value=m.donations||'';
+  $('start').value=data.startDate;
+}
+function renderSums(){
+  const t=totals(curKey());
+  $('sum').innerHTML=row('Заробіток за днями',money(t.earn))+row('Ставка','+ '+money(t.rate))+row('Штрафи','− '+money(t.fines))+row('Пожертвування','− '+money(t.don))+`<div class="row total"><span>Разом</span><span>${money(t.total)}</span></div>`;
+  // у загальний підсумок входять лише місяці, де є записи
+  const keys=[...new Set([...Object.keys(data.records).map(d=>d.slice(0,7)),...Object.keys(data.months)])].sort().reverse();
+  let sum=0;
+  const list=keys.map(k=>{const v=totals(k).total;sum+=v;const [y,m]=k.split('-');return row(monthName(+y,m-1),money(v))}).join('');
+  $('all').innerHTML=keys.length?list+`<div class="row total"><span>Усього</span><span>${money(sum)}</span></div>`:'Ще немає записів. Торкніться дня в календарі, щоб додати заробіток.';
+}
+
+$('prev').onclick=()=>{if(--M<0){M=11;Y--}render()};
+$('next').onclick=()=>{if(++M>11){M=0;Y++}render()};
+$('cal').onclick=e=>{
+  const b=e.target.closest('[data-date]');if(!b)return;
+  selected=b.dataset.date;
+  const r=data.records[selected]||{};
+  $('dTitle').textContent=selected.split('-').reverse().join('.');
+  $('type').value=r.type||'';$('earn').value=r.earn??'';$('note').value=r.note||'';
+  $('dlg').returnValue='';
+  $('dlg').showModal();
+};
+$('dlg').onclose=()=>{
+  const a=$('dlg').returnValue;
+  if(a==='save'){
+    const r={type:$('type').value,earn:Number($('earn').value)||0,note:$('note').value.trim()};
+    if(r.type||r.earn||r.note)data.records[selected]=r;else delete data.records[selected];
+  }else if(a==='clear')delete data.records[selected];
+  else return;
+  save();render();
+};
+for(const f of ['rate','fines','donations'])$(f).oninput=e=>{
+  const m=data.months[curKey()]??={};
+  if(e.target.value==='')delete m[f];else m[f]=Number(e.target.value)||0;
+  save();renderSums();
+};
+$('start').onchange=e=>{if(e.target.value){data.startDate=e.target.value;save();render()}};
+$('export').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  a.download=`zminy-${today}.json`;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+$('importBtn').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  try{
+    const d=JSON.parse(await e.target.files[0].text());
+    if(!d.startDate||!d.records||!d.months)throw 0;
+    if(confirm('Замінити поточні дані даними з копії?')){data=d;save();render()}
+  }catch(err){alert('Це не файл резервної копії цього додатка')}
+  e.target.value='';
+};
+render();
+navigator.storage?.persist?.();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
